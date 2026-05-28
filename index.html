@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>เกมทายคำศัพท์ 🟢 (Auto-Generate Menu)</title>
+    
+    <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@400;600;700&display=swap" rel="stylesheet">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: { sans: ['Prompt', 'sans-serif'] },
+                }
+            }
+        }
+    </script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/animate.css/4.1.1/animate.min.css"/>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+</head>
+<body class="bg-slate-50 min-h-screen flex items-center justify-center p-4 text-slate-800">
+
+    <div class="w-full max-w-md bg-white rounded-3xl shadow-xl p-8 relative overflow-hidden">
+        
+        <div class="text-center mb-6">
+            <h1 class="text-2xl font-bold text-emerald-500 mb-2">
+                <i class="fa-solid fa-gamepad mr-2"></i>ฝึกพิมพ์คำศัพท์
+            </h1>
+            <div id="scoreBadge" class="hidden inline-block bg-slate-100 text-slate-500 px-4 py-1 rounded-full text-sm font-semibold">
+                <i class="fa-solid fa-star text-yellow-400 mr-1"></i>
+                คะแนน: <span id="scoreDisplay">0 / 0</span>
+            </div>
+        </div>
+
+        <!-- State 1: กำลังโหลดข้อมูล -->
+        <div id="loadingState" class="text-center py-10 animate__animated animate__fadeIn">
+            <i class="fa-solid fa-spinner fa-spin text-4xl text-emerald-400 mb-4"></i>
+            <p class="text-slate-500 font-semibold">กำลังดึงข้อมูลจาก Google Sheet...</p>
+        </div>
+
+        <!-- State 2: หน้าเมนู (ปุ่มจะถูกสร้างอัตโนมัติที่นี่) -->
+        <div id="menuState" class="hidden animate__animated animate__fadeIn">
+            <p class="text-center text-slate-600 font-semibold mb-4">เลือกชุดคำศัพท์ที่ต้องการฝึก</p>
+            
+            <!-- คอนเทนเนอร์สำหรับใส่ปุ่มแบบไดนามิก -->
+            <div id="dynamicMenuButtons" class="space-y-3"></div>
+
+            <!-- ปุ่มสุ่มทั้งหมด (ฟิกซ์ไว้ล่างสุด) -->
+            <button onclick="startGame('all')" class="w-full bg-slate-800 hover:bg-slate-900 text-white font-bold py-3 px-4 rounded-xl transition-transform active:scale-95 shadow-md mt-4 flex justify-center items-center">
+                <i class="fa-solid fa-shuffle mr-2"></i> สุ่มเล่นทุกหน้า
+            </button>
+        </div>
+
+        <!-- State 3: หน้าจอเล่นเกม -->
+        <div id="gameState" class="hidden animate__animated animate__fadeIn">
+            <div id="questionCard" class="bg-emerald-50 border-2 border-emerald-100 rounded-2xl p-6 text-center mb-6 shadow-sm transition-all duration-300">
+                <div id="thaiText" class="text-2xl font-bold text-slate-700 mb-2"></div>
+                <div id="posText" class="inline-block bg-emerald-200 text-emerald-800 text-xs px-2 py-1 rounded uppercase font-bold tracking-wider"></div>
+            </div>
+
+            <div class="relative mb-4">
+                <div class="absolute inset-y-0 left-0 flex items-center pl-4 pointer-events-none">
+                    <i class="fa-solid fa-keyboard text-slate-400"></i>
+                </div>
+                <input type="text" id="answerInput" 
+                    class="w-full bg-slate-50 border-2 border-slate-200 text-slate-800 text-lg rounded-xl focus:ring-emerald-500 focus:border-emerald-500 block pl-12 p-3 outline-none transition-colors" 
+                    placeholder="พิมพ์ภาษาอังกฤษ..." autocomplete="off">
+            </div>
+
+            <div class="grid grid-cols-2 gap-3 mb-6" id="actionButtons">
+                <button onclick="checkAnswer()" class="bg-emerald-500 hover:bg-emerald-600 text-white font-semibold rounded-xl p-3 transition-transform active:scale-95 flex justify-center items-center gap-2 shadow-md">
+                    <i class="fa-solid fa-check"></i> ตรวจคำตอบ
+                </button>
+                <button onclick="nextQuestion()" class="bg-slate-200 hover:bg-slate-300 text-slate-700 font-semibold rounded-xl p-3 transition-transform active:scale-95 flex justify-center items-center gap-2">
+                    <i class="fa-solid fa-forward-step"></i> ข้าม / เฉลย
+                </button>
+            </div>
+
+            <div id="feedbackText" class="text-center min-h-[3rem] font-semibold text-lg flex items-center justify-center rounded-xl"></div>
+        </div>
+        
+    </div>
+
+    <script>
+     
+        const SHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vS8x0MIkclfoKmn9FS2ZiYELihupT89ZuYtC0oDn26Z_cPAlvDWkMk8FAksqhfPlZDyt6Wtl4sT8rD5/pub?gid=1574190399&single=true&output=csv";
+        let allVocabData = []; 
+        let currentPlayingVocab = []; 
+        let currentIndex = 0;
+        let score = 0;
+
+        const shuffle = (array) => {
+            for (let i = array.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [array[i], array[j]] = [array[j], array[i]];
+            }
+            return array;
+        };
+
+        // โหลดข้อมูลจาก Sheet
+        window.onload = () => {
+            Papa.parse(SHEET_CSV_URL, {
+                download: true,
+                header: true,
+                skipEmptyLines: true,
+                complete: function(results) {
+                    allVocabData = results.data; 
+                    generateMenu(); // เรียกฟังก์ชันสร้างปุ่ม
+                },
+                error: function(err) {
+                    document.getElementById('loadingState').innerHTML = `<p class="text-red-500 font-bold">ดึงข้อมูลไม่สำเร็จ</p>`;
+                }
+            });
+        };
+
+        // 🌟 ไฮไลต์อยู่ที่ฟังก์ชันนี้: สร้างปุ่มอัตโนมัติตามคอลัมน์ page 🌟
+        function generateMenu() {
+            const menuContainer = document.getElementById('dynamicMenuButtons');
+            menuContainer.innerHTML = ''; 
+
+            // ดึงค่าหน้าเว็บที่มีทั้งหมด (เช่นดึงได้ "4", "5") และตัดค่าซ้ำออกด้วย Set
+            const uniquePages = [...new Set(allVocabData.map(w => w.page))].filter(p => p !== undefined && p.trim() !== "");
+
+            // ลูปสร้างปุ่มตามจำนวนหน้าที่มี
+            uniquePages.forEach((pageNum) => {
+                const btn = document.createElement('button');
+                btn.className = "w-full bg-emerald-100 hover:bg-emerald-200 text-emerald-700 font-bold py-3 px-4 rounded-xl transition-transform active:scale-95 border-2 border-emerald-200 text-left flex justify-between items-center";
+                btn.innerHTML = `<span><i class="fa-regular fa-file-lines mr-2"></i> คำศัพท์หน้า ${pageNum}</span> <span class="text-xs bg-white text-emerald-600 px-2 py-1 rounded-md shadow-sm">เลือก</span>`;
+                // เมื่อกดปุ่ม ให้ส่งเลขหน้าไปให้ฟังก์ชัน startGame
+                btn.onclick = () => startGame(pageNum);
+                menuContainer.appendChild(btn);
+            });
+
+            // สลับหน้าจอ
+            document.getElementById('loadingState').classList.add('hidden');
+            document.getElementById('menuState').classList.remove('hidden');
+        }
+
+        // เริ่มเกม (รับค่าเลขหน้า หรือคำว่า 'all')
+        function startGame(mode) {
+            if (mode === 'all') {
+                currentPlayingVocab = [...allVocabData]; // เอาทั้งหมด
+            } else {
+                // กรองเฉพาะแถวที่ column 'page' ตรงกับปุ่มที่กด
+                currentPlayingVocab = allVocabData.filter(w => w.page === mode);
+            }
+
+            currentPlayingVocab = shuffle(currentPlayingVocab);
+            currentIndex = 0;
+            score = 0;
+
+            document.getElementById('menuState').classList.add('hidden');
+            document.getElementById('gameState').classList.remove('hidden');
+            document.getElementById('scoreBadge').classList.remove('hidden');
+            
+            updateScoreDisplay();
+            showQuestion();
+        }
+
+        function showQuestion() {
+            if (currentIndex >= currentPlayingVocab.length) {
+                document.getElementById('questionCard').innerHTML = `<div class="text-3xl mb-3">🎉</div><div class="text-xl font-bold text-emerald-600">เยี่ยมมาก! เล่นจบด่านนี้แล้ว</div>`;
+                document.getElementById('answerInput').parentElement.classList.add('hidden');
+                document.getElementById('actionButtons').innerHTML = `<button onclick="location.reload()" class="col-span-2 bg-emerald-500 hover:bg-emerald-600 text-white font-bold rounded-xl p-3 shadow-md"><i class="fa-solid fa-house mr-2"></i>กลับเมนูหลัก</button>`;
+                document.getElementById('feedbackText').innerText = "";
+                return;
+            }
+
+            const word = currentPlayingVocab[currentIndex];
+            document.getElementById('thaiText').innerText = word.thai_meaning;
+            document.getElementById('posText').innerText = word.pos;
+            
+            const inputEl = document.getElementById('answerInput');
+            inputEl.value = "";
+            inputEl.focus();
+            
+            const feedbackEl = document.getElementById('feedbackText');
+            feedbackEl.innerText = "";
+            feedbackEl.className = "text-center min-h-[3rem] font-semibold text-lg flex items-center justify-center rounded-xl transition-all";
+        }
+
+        function checkAnswer() {
+            if (currentIndex >= currentPlayingVocab.length) return;
+
+            const inputEl = document.getElementById('answerInput');
+            const userInput = inputEl.value.trim().toLowerCase();
+            const correctWord = currentPlayingVocab[currentIndex].answer.toLowerCase();
+            const feedbackEl = document.getElementById('feedbackText');
+
+            if (userInput === "") {
+                feedbackEl.innerHTML = `<i class="fa-solid fa-circle-exclamation mr-2"></i>พิมพ์คำตอบก่อนนะ!`;
+                feedbackEl.className = "text-center min-h-[3rem] font-semibold text-lg flex items-center justify-center rounded-xl text-amber-500 bg-amber-50 animate__animated animate__headShake";
+                return;
+            }
+
+            if (userInput === correctWord) {
+                score++;
+                updateScoreDisplay();
+                feedbackEl.innerHTML = `<i class="fa-solid fa-circle-check mr-2"></i>ถูกต้อง เยี่ยมมาก!`;
+                feedbackEl.className = "text-center min-h-[3rem] font-semibold text-lg flex items-center justify-center rounded-xl text-emerald-600 bg-emerald-100";
+                
+                inputEl.disabled = true;
+                setTimeout(() => {
+                    inputEl.disabled = false;
+                    currentIndex++;
+                    showQuestion();
+                }, 1000);
+            } else {
+                feedbackEl.innerHTML = `<i class="fa-solid fa-xmark mr-2"></i>ผิดครับ คำที่ถูกคือ: <span class="ml-2 font-bold underline decoration-2 decoration-red-300">${currentPlayingVocab[currentIndex].answer}</span>`;
+                feedbackEl.className = "text-center min-h-[3rem] font-semibold flex items-center justify-center rounded-xl text-red-600 bg-red-50 animate__animated animate__shakeX";
+                inputEl.value = "";
+                inputEl.focus();
+            }
+        }
+
+        function nextQuestion() {
+            const feedbackEl = document.getElementById('feedbackText');
+            const correctWord = currentPlayingVocab[currentIndex].answer;
+            
+            feedbackEl.innerHTML = `<i class="fa-solid fa-eye mr-2"></i>เฉลย: <span class="ml-2 font-bold">${correctWord}</span>`;
+            feedbackEl.className = "text-center min-h-[3rem] font-semibold flex items-center justify-center rounded-xl text-slate-600 bg-slate-200";
+            
+            document.getElementById('answerInput').disabled = true;
+            setTimeout(() => {
+                document.getElementById('answerInput').disabled = false;
+                currentIndex++;
+                showQuestion();
+            }, 1800);
+        }
+
+        function updateScoreDisplay() {
+            document.getElementById('scoreDisplay').innerText = `${score} / ${currentPlayingVocab.length}`;
+        }
+
+        document.getElementById("answerInput").addEventListener("keypress", function(event) {
+            if (event.key === "Enter") {
+                event.preventDefault();
+                checkAnswer();
+            }
+        });
+    </script>
+</body>
+</html>
